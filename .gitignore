@@ -1,0 +1,25 @@
+# secrets and local config
+.env
+
+# python / tooling
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+
+# run artifacts
+traces.jsonl
+mcp_server.log
+
+# instructor-only material (solutions, speaker script, release gate)
+INSTRUCTOR_CHEATSHEET.md
+scripts/
+ONBOARDING.md
+aswame-harness.md
+
+# AI assistant / IDE local files
+CLAUDE.md
+.claude/
+.kiro/
+.vscode/
+.idea/
