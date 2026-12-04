@@ -29,9 +29,6 @@ warnings.filterwarnings("ignore", category=AuthlibDeprecationWarning)
 from fastmcp import Client  # noqa: E402
 from fastmcp.client.transports import PythonStdioTransport  # noqa: E402
 
-# TODO (Step 1): delete this direct import — tools will come from the MCP server instead.
-from mock_mcp_server import fetch_logs, get_service_status, restart_service, rollback_deploy  # noqa: E402
-
 load_dotenv()
 console = Console()
 
@@ -51,28 +48,18 @@ SYSTEM_PROMPT = (
 )
 DEFAULT_TASK = "Payments seems degraded. Check its status and logs, and tell me what is going on."
 
-LOCAL_TOOLS = {fn.__name__: fn for fn in (get_service_status, fetch_logs, restart_service, rollback_deploy)}
-
-
-async def call_local_tool(name: str, args: dict) -> str:
-    return LOCAL_TOOLS[name](**args)
-
 
 def mcp_client() -> Client:
-    """TODO (Step 1): return a fastmcp Client talking to SERVER_PATH over PythonStdioTransport.
-
-    Pass env=os.environ.copy() -- stdio servers only inherit a minimal env by default,
-    so without it the chaos flags never reach the server.
-    """
-    raise NotImplementedError("Step 1")
+    # env=os.environ.copy(): stdio servers only inherit a minimal env, so chaos flags would never arrive.
+    # log_file: keep server-side tracebacks out of the stage terminal (tail -f mcp_server.log).
+    return Client(PythonStdioTransport(SERVER_PATH, env=os.environ.copy(), log_file=Path("mcp_server.log")))
 
 
 async def discover_tools(client: Client) -> list[types.FunctionDeclaration]:
-    """TODO (Step 1): turn `await client.list_tools()` into Gemini FunctionDeclarations.
-
-    Each MCP tool has .name, .description and .inputSchema (plain JSON Schema).
-    """
-    raise NotImplementedError("Step 1")
+    return [
+        types.FunctionDeclaration(name=t.name, description=t.description, parameters_json_schema=t.inputSchema)
+        for t in await client.list_tools()
+    ]
 
 
 # --- Harness helpers — pass-through stubs today, real harness logic by Step 5 ---
@@ -175,10 +162,15 @@ async def main() -> None:
     gemini = genai.Client(http_options=types.HttpOptions(retry_options=retry))
     console.print(Panel(task, title=f"INCIDENT | {MODEL}", border_style="red"))
 
-    # TODO (Step 1): open `async with mcp_client() as client:`, discover_tools(client), define an
-    # async call_mcp_tool(name, args) that returns the text of client.call_tool(name, args), then call
-    # run_agent with [types.Tool(function_declarations=...)] and call_mcp_tool instead of the local tools.
-    answer = await run_agent(gemini, list(LOCAL_TOOLS.values()), call_local_tool, task)
+    async with mcp_client() as client:
+        declarations = await discover_tools(client)
+        console.print(f"[dim]MCP tools: {', '.join(d.name for d in declarations)}[/]")
+
+        async def call_mcp_tool(name: str, args: dict) -> str:
+            result = await client.call_tool(name, args)
+            return "\n".join(getattr(block, "text", "") for block in result.content)
+
+        answer = await run_agent(gemini, [types.Tool(function_declarations=declarations)], call_mcp_tool, task)
 
     console.print(Panel(Markdown(answer), title="Agent answer", border_style="green"))
 
