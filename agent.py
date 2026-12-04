@@ -66,11 +66,16 @@ async def discover_tools(client: Client) -> list[types.FunctionDeclaration]:
 
 
 def compact_tool_output(tool_name: str, text: str) -> str:
-    """TODO (Step 2): keep tool output under MAX_TOOL_CHARS.
-
-    For `fetch_logs`, keep only lines containing [ERROR], [WARN], Exception or Timeout,
-    prefixed with a one-line compaction summary header. Hard-cap everything else.
-    """
+    """Keep tool output under MAX_TOOL_CHARS: signal-only logs, hard cap for everything else."""
+    if len(text) <= MAX_TOOL_CHARS:
+        return text
+    if tool_name == "fetch_logs":
+        lines = text.splitlines()
+        keep = [line for line in lines if any(m in line for m in ("[ERROR]", "[WARN]", "Exception", "Timeout"))]
+        header = f"[compacted fetch_logs: kept {len(keep)}/{len(lines)} lines (ERROR/WARN/Exception/Timeout), was {len(text)} chars]"
+        text = "\n".join([header, *keep])
+    if len(text) > MAX_TOOL_CHARS:
+        text = text[: MAX_TOOL_CHARS - 30] + "\n...[truncated by harness]"
     return text
 
 
