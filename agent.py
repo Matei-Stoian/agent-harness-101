@@ -80,13 +80,18 @@ def compact_tool_output(tool_name: str, text: str) -> str:
 
 
 def check_permission(tool_name: str, args: dict) -> str | None:
-    """TODO (Step 3): gate destructive tools behind a human.
-
-    Read tools -> return None (approved). WRITE_TOOLS -> show a rich [y/N] prompt.
-    On denial return JSON {"status": "DENIED_BY_USER", "reason": "Operator rejected destructive action."}
-    so the model sees the refusal and the loop keeps going.
-    """
-    return None
+    """None = approved; WRITE_TOOLS need an operator 'y'."""
+    if tool_name not in WRITE_TOOLS:
+        return None
+    console.print(Panel(f"[bold]APPROVAL REQUIRED: {tool_name}[/]\nArguments: {json.dumps(args, indent=2)}", border_style="red"))
+    try:
+        answer = console.input("Allow this action? \\[y/N]: ")
+    except EOFError:  # non-interactive stdin: fail closed
+        answer = ""
+    if answer.strip().lower() in ("y", "yes"):
+        return None
+    console.print("[red]denied by operator[/]")
+    return json.dumps({"status": "DENIED_BY_USER", "reason": "Operator rejected destructive action."})
 
 
 async def call_tool_with_retry(call_tool, name: str, args: dict) -> str:
