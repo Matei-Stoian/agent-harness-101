@@ -95,11 +95,15 @@ def check_permission(tool_name: str, args: dict) -> str | None:
 
 
 async def call_tool_with_retry(call_tool, name: str, args: dict) -> str:
-    """TODO (Step 4): retry flaky tools with exponential backoff (0.5s, 1.0s; max 2 retries).
-
-    On final failure return "TOOL_ERROR: ..." instead of raising, so the model can recover.
-    """
-    return await call_tool(name, args)
+    """Backoff 0.5s, 1.0s; final failure returns TOOL_ERROR instead of raising."""
+    for attempt, delay in enumerate((0.5, 1.0, None), start=1):
+        try:
+            return await call_tool(name, args)
+        except Exception as exc:  # any tool failure is data for the model, not a crash
+            if delay is None:
+                return f"TOOL_ERROR: {name} failed after {attempt} attempts: {type(exc).__name__}: {exc}"
+            console.print(f"  [red]attempt {attempt} failed ({exc}); retrying in {delay}s[/]")
+            await asyncio.sleep(delay)
 
 
 def log_trace(event: str, **fields) -> None:
@@ -132,21 +136,22 @@ async def run_agent(gemini: genai.Client, tools: list, call_tool, task: str) -> 
     )
     contents = [types.Content(role="user", parts=[types.Part(text=task)])]
 
-    turn = 0
-    # TODO (Step 4): replace `while True` with a MAX_STEPS loop and a MAX_TOTAL_TOKENS circuit breaker.
-    while True:
-        turn += 1
+    total_tokens = 0
+    for turn in range(1, MAX_STEPS + 1):
         started = time.perf_counter()
         response = await generate(gemini, contents, config)
         latency_ms = round((time.perf_counter() - started) * 1000)
         usage = response.usage_metadata
-        console.print(f"[bold cyan]turn {turn}[/] | prompt_token_count={usage.prompt_token_count}")
+        total_tokens += usage.total_token_count or 0
+        console.print(f"[bold cyan]turn {turn}/{MAX_STEPS}[/] | prompt_token_count={usage.prompt_token_count} | total={total_tokens}")
         calls = response.function_calls or []
         log_trace("llm_turn", turn=turn, prompt_tokens=usage.prompt_token_count, latency_ms=latency_ms,
                   tool_calls=[c.name for c in calls])
 
         if not calls:
             return response.text or ""
+        if total_tokens > MAX_TOTAL_TOKENS:
+            return f"CIRCUIT_BREAKER: token budget exceeded ({total_tokens:,} > {MAX_TOTAL_TOKENS:,})"
 
         contents.append(response.candidates[0].content)
         parts = []
@@ -161,6 +166,8 @@ async def run_agent(gemini: genai.Client, tools: list, call_tool, task: str) -> 
                       raw_chars=len(raw), output_chars=len(output))
             parts.append(types.Part.from_function_response(name=call.name, response={"result": output}))
         contents.append(types.Content(role="user", parts=parts))
+
+    return f"CIRCUIT_BREAKER: no final answer after MAX_STEPS={MAX_STEPS} turns"
 
 
 async def main() -> None:
